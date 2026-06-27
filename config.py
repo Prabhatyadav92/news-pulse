@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # ── Database ──────────────────────────────────────────────────────────────────
-MONGODB_URI = os.getenv("MONGODB_URI", "mongodb+srv://prabhatyadavstw2005_db_user:1jELV1nuHt9sj14a@resume.pst4yph.mongodb.net/?appName=resume")
+MONGODB_URI = os.getenv("MONGODB_URI", "MONGODB_URI")
 MONGODB_DB  = os.getenv("MONGODB_DB", "newspulse")
 
 # ── RSS sources ───────────────────────────────────────────────────────────────
