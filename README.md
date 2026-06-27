@@ -1,141 +1,202 @@
-# News Pulse — Scraper
+# News Pulse
 
-Python pipeline for RSS ingestion, full-body extraction, and TF-IDF topic clustering.
+## Overview
 
----
-
-## Setup
-
-```bash
-cd scraper
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env   # then fill in MONGODB_URI
-```
+News Pulse is a Python-based news aggregation and topic clustering system. It collects news articles from multiple RSS feeds, extracts the full article content, stores them in MongoDB, and groups similar articles into topic clusters using TF-IDF and cosine similarity.
 
 ---
 
-## Running
+## Features
 
-| Command | Effect |
-|---|---|
-| `python main.py` | Full pipeline — fetch → store → cluster → persist |
-| `python main.py --dry-run` | Fetch + cluster, print JSON, skip DB writes |
-| `python main.py --cluster-only` | Skip fetch; re-cluster articles already in MongoDB |
-
-The pipeline is **safe to re-run**.  Each article's `_id` is a SHA-1 of its URL; duplicate runs upsert with `$setOnInsert` so existing documents are never overwritten.
+* Fetches news from multiple RSS feeds
+* Extracts full article content
+* Handles different RSS feed formats
+* Avoids duplicate articles
+* Supports repeated execution (only new articles are stored)
+* Groups related news articles into topics
+* Stores articles and clusters in MongoDB
 
 ---
 
 ## RSS Sources
 
-| Source | Feed URL |
-|---|---|
-| BBC News | `https://feeds.bbci.co.uk/news/rss.xml` |
-| NPR | `https://feeds.npr.org/1001/rss.xml` |
-| Reuters | `https://feeds.reuters.com/reuters/topNews` |
-| Al Jazeera | `https://www.aljazeera.com/xml/rss/all.xml` |
+The project uses the following public RSS feeds:
 
-Override via `RSS_FEEDS` env var (pipe-delimited `Name|URL` pairs, comma-separated).
+* BBC News
+* NPR
+* Reuters
+* Al Jazeera
 
 ---
 
-## Topic Grouping — Approach & Parameters
+## Technology Stack
 
-**Algorithm chosen: TF-IDF + cosine similarity + connected components**
-
-We use scikit-learn's `TfidfVectorizer` on each article's `title × 2 + summary + body`.
-Title text is doubled to give headlines proportionally more weight.
-
-Pairwise cosine similarities are computed across all articles.  Any pair with
-`similarity >= SIMILARITY_THRESHOLD` (default **0.12**) is considered related.
-Related pairs are grouped into clusters via union-find (connected components).
-
-### Why 0.12?
-
-News headlines and summaries are short — sparse TF-IDF vectors.  Empirically,
-0.12 cosine similarity on headline+summary text corresponds to two articles
-sharing several significant non-stopword terms about the same event.  When full
-article bodies are available the similarity is naturally higher, so this
-conservative floor avoids missing related articles.  Raising toward 0.20–0.25
-produces tighter clusters on a large corpus.
-
-### Why connected components instead of KMeans / DBSCAN?
-
-- **KMeans** requires choosing K in advance.  With a live news corpus K changes
-  every run; silhouette scoring adds complexity without clear gain for this use case.
-- **DBSCAN** requires both `eps` and `min_samples`.  With the sparse, heterogeneous
-  vocabulary of short news texts, finding stable density parameters is harder than
-  a simple similarity threshold.
-- **Connected components** has one tunable (the threshold), is interpretable, and
-  is correct for "if A and B are about the same story, and B and C are, group all three"
-  semantics.
-
-### Cluster labelling
-
-Each cluster is labelled with its top-3 TF-IDF terms — the terms with the highest
-aggregate TF-IDF weight across all documents in the cluster.  These tend to be the
-key nouns of the shared story.
+* Python
+* MongoDB
+* Scikit-learn
+* Feedparser
+* BeautifulSoup / Trafilatura (for article extraction)
+* PyMongo
 
 ---
 
-## Known Limitation
+## Project Structure
 
-**Connected-components chaining ("bridge" articles).**  If article A is similar to B
-(election + senate), and B is similar to C (senate + budget), A and C end up in the
-same cluster even if they cover different stories that happen to share the word "senate."
-This is a known property of single-linkage clustering.
-
-A mitigation would be to add a minimum *cluster-level* cohesion check (e.g. average
-pairwise similarity inside a cluster must exceed a threshold), or switch to DBSCAN.
-For a corpus of 50–200 articles from 3–4 feeds this is acceptable in practice.
-
----
-
-## Architecture
-
-```
-scraper/
-├── config.py       # All tunable parameters (threshold, feeds, DB URI)
-├── ingest.py       # RSS parsing, date normalisation, full-body extraction
-├── cluster.py      # TF-IDF vectorisation + cosine similarity + union-find
-├── storage.py      # MongoDB upsert / load / save_clusters
-├── main.py         # Pipeline orchestration + CLI
+```text
+NewsPulse/
+│
+├── main.py
+├── config.py
+├── ingest.py
+├── cluster.py
+├── storage.py
 ├── requirements.txt
-├── .env.example
-└── tests/
-    └── test_scraper.py
+└── README.md
 ```
 
 ---
 
-## MongoDB Schema
+## How It Works
 
-**`articles` collection**
-```json
-{
-  "_id": "<sha1-of-url>",
-  "url": "https://...",
-  "title": "...",
-  "summary": "...",        // RSS summary/description
-  "body": "...",           // full article text (null if extraction failed)
-  "body_extracted": true,
-  "source": "BBC News",
-  "published_at": "<ISODate>",
-  "date_approximate": false,
-  "cluster_id": "<cluster-sha1>"
-}
+### Step 1: Fetch RSS Feeds
+
+The application downloads the latest articles from multiple RSS feeds.
+
+### Step 2: Extract Article Content
+
+For each article, the system extracts:
+
+* Title
+* Summary
+* Full article body
+* Publication date
+* Source
+* URL
+
+If a page cannot be extracted, the program continues without stopping.
+
+### Step 3: Store Articles
+
+Articles are stored in MongoDB.
+
+Each article uses a SHA-1 hash of its URL as the document ID, preventing duplicate storage.
+
+### Step 4: Topic Clustering
+
+The project uses **TF-IDF** with **Cosine Similarity**.
+
+Process:
+
+1. Convert article text into TF-IDF vectors.
+2. Calculate cosine similarity between articles.
+3. Connect articles whose similarity is above a predefined threshold.
+4. Form topic clusters using connected components.
+5. Generate a cluster label using the top TF-IDF terms.
+
+Each cluster stores:
+
+* Cluster ID
+* Cluster Label
+* Articles
+* Published timestamps
+* Sources
+
+---
+
+## Why TF-IDF?
+
+TF-IDF is simple, fast, and works well for small collections of news articles.
+
+It captures the important words in each article without requiring complex machine learning models.
+
+---
+
+## Parameters
+
+Current clustering parameters:
+
+* Similarity Threshold: 0.12
+* TF-IDF Maximum Features: 5000
+* N-Gram Range: (1, 2)
+* Minimum Cluster Size: 2
+
+---
+
+## Limitation
+
+The clustering method uses a similarity-threshold approach with connected components.
+
+Sometimes unrelated articles can become part of the same cluster through intermediate "bridge" articles. More advanced clustering methods such as DBSCAN or hierarchical clustering could reduce this issue.
+
+---
+
+## Running the Project
+
+### Install dependencies
+
+```bash
+pip install -r requirements.txt
 ```
 
-**`clusters` collection**
-```json
-{
-  "_id": "<sha1-of-sorted-article-ids>",
-  "label": "election · senate · debate",
-  "article_ids": ["<sha1>", ...],
-  "article_count": 4,
-  "earliest_at": "<ISODate>",
-  "latest_at": "<ISODate>",
-  "sources": ["BBC News", "NPR"]
-}
+### Run the pipeline
+
+```bash
+python main.py
 ```
+
+### Dry Run
+
+```bash
+python main.py --dry-run
+```
+
+### Re-cluster Existing Articles
+
+```bash
+python main.py --cluster-only
+```
+
+---
+
+## Database
+
+MongoDB contains two collections:
+
+### articles
+
+Stores individual news articles.
+
+### clusters
+
+Stores grouped topics and the articles belonging to each cluster.
+
+---
+
+## Pipeline
+
+The pipeline follows these steps:
+
+1. Fetch RSS feeds
+2. Extract article content
+3. Store new articles
+4. Load stored articles
+5. Generate topic clusters
+6. Save clusters to MongoDB
+
+---
+
+## Future Improvements
+
+* Use DBSCAN or hierarchical clustering
+* Improve topic labels using Named Entity Recognition (NER)
+* Merge the same story reported by different news outlets
+* Add sentiment analysis
+* Build a real-time dashboard
+
+---
+
+## Author
+
+**Prabhat Yadav**
+
+B.Tech Computer Science Engineering
